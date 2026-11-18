@@ -144,11 +144,10 @@ pub fn main() !u8 {
         }
     }
 
+    // Counted, not listed: test-only files have no findings of their own and
+    // there can be thousands of them, so the list only buries real output.
     if (test_only.items.len > 0) {
-        std.debug.print("\n{d} test-only file(s) (no findings of their own; test code doesn't count as use):\n", .{test_only.items.len});
-        for (test_only.items) |path| {
-            std.debug.print("  {s}\n", .{relativePath(project.build_graph_dir, path)});
-        }
+        std.debug.print("\n{d} test-only file(s) (not judged; test code doesn't count as use)\n", .{test_only.items.len});
     }
 
     if (orphans.items.len > 0) {
@@ -213,9 +212,9 @@ pub fn main() !u8 {
         had_findings = true;
     }
 
+    // Counted, not listed, for the same reason as test-only files above.
     if (counts.get(.test_only) > 0) {
-        std.debug.print("\n{d} test-only declaration(s) (reached only from test code, not from any root):\n", .{counts.get(.test_only)});
-        Report.printGrouped(&project, findings.items, .test_only);
+        std.debug.print("\n{d} test-only declaration(s) (not judged; reached only from test code)\n", .{counts.get(.test_only)});
     }
 
     if (counts.get(.possible) > 0) {
