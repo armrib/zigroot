@@ -8,6 +8,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Semantic = @import("semantic/Semantic.zig");
 
+const FileId = @import("FileId.zig").FileId;
+const IgnoreTags = @import("IgnoreTags.zig");
 const Project = @import("Project.zig");
 const Reachability = @import("Reachability.zig");
 const Scc = @import("Scc.zig");
@@ -43,6 +45,9 @@ pub const Finding = struct {
     /// Every member of the dead cycle this finding stands for, `id`
     /// included; empty for a plain declaration. Borrows `Scc`.
     cycle: []const SymbolId,
+    /// A dead declaration carrying a `// ZIGROOT:D1 ignore` tag: reviewed,
+    /// so it is not printed or counted. See `IgnoreTags`.
+    tagged: bool = false,
 
     fn lessThan(_: void, a: Finding, b: Finding) bool {
         switch (std.mem.order(u8, a.path, b.path)) {
@@ -116,6 +121,8 @@ pub fn collect(
         const rel = std.fs.path.relative(gpa, base_dir, abs) catch try gpa.dupe(u8, abs);
         errdefer gpa.free(rel);
         const loc = locate(project, d.id);
+        const class = classify(d, test_reachable);
+        const tagged = class == .dead and IgnoreTags.attachedTo(project.file(d.id.file).source, loc.line) == .tagged;
         try findings.append(gpa, .{
             .id = d.id,
             .path = rel,
@@ -124,8 +131,9 @@ pub fn collect(
             .kind = kindOf(&sym),
             .name = sym.name,
             .nested = d.nested,
-            .class = classify(d, test_reachable),
+            .class = class,
             .cycle = cycle,
+            .tagged = tagged,
         });
     }
 
@@ -176,11 +184,44 @@ fn printSuffix(project: *const Project, finding: Finding) void {
 pub fn printGrouped(project: *const Project, findings: []const Finding, want: Class) void {
     var current_path: ?[]const u8 = null;
     for (findings) |f| {
-        if (f.class != want) continue;
+        if (f.class != want or f.tagged) continue;
         if (current_path == null or !std.mem.eql(u8, current_path.?, f.path)) {
             std.debug.print("\n  {s}\n", .{f.path});
             current_path = f.path;
         }
         printLine(project, f);
     }
+}
+
+/// A ZIGROOT tag that suppresses nothing: `invalid` when it does not parse,
+/// otherwise its target is no dead declaration (stale).
+pub const TagProblem = struct { file: FileId, line: u32, invalid: bool };
+
+/// Every tag in the project that does not suppress a dead finding. Each
+/// loaded file is scanned, test-only files included, since a tag there is
+/// as inert as one anywhere else. `findings` are the full list from `collect`.
+pub fn tagProblems(gpa: Allocator, project: *const Project, findings: []const Finding) !std.ArrayListUnmanaged(TagProblem) {
+    var problems: std.ArrayListUnmanaged(TagProblem) = .empty;
+    errdefer problems.deinit(gpa);
+    for (project.files.items, 0..) |file, index| {
+        if (std.mem.indexOf(u8, file.source, IgnoreTags.prefix) == null) continue;
+        const id = FileId.fromIndex(index);
+        const tags = try IgnoreTags.scan(gpa, file.source);
+        defer gpa.free(tags);
+        for (tags) |tag| {
+            if (!tag.valid) {
+                try problems.append(gpa, .{ .file = id, .line = tag.line, .invalid = true });
+            } else if (!hasDeadAt(findings, id, tag.target)) {
+                try problems.append(gpa, .{ .file = id, .line = tag.line, .invalid = false });
+            }
+        }
+    }
+    return problems;
+}
+
+fn hasDeadAt(findings: []const Finding, file: FileId, line: u32) bool {
+    for (findings) |f| {
+        if (f.class == .dead and f.id.file == file and f.line == line) return true;
+    }
+    return false;
 }

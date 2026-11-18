@@ -403,6 +403,12 @@ Status: Phase 0-62. Implemented so far:
   an alias with no prototype, so no argument looked duck-typed and Phases 59
   and 64 never ran. The callee is now followed to the end of its alias chain.
 
+Reviewed dead declarations (Phase 66): a standalone `// ZIGROOT:D1 ignore <reason>` line
+directly above a dead declaration (`///` doc lines may sit between) suppresses that finding
+(`IgnoreTags.zig`). Only dead findings take one, so a tag on a live or test-only declaration, or
+one that doesn't parse, is reported as a tag problem and fails the run. The tag is the only
+suppression: orphan files and parse errors are never tagged.
+
 Not handled, by design: real type inference for instance-method calls
 (`inflight.cont.call()` where `inflight` comes from `map.fetchRemove(...)`),
 generic instantiation tracking beyond a `type`-returning function's own

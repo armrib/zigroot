@@ -189,7 +189,9 @@ pub fn main() !u8 {
     defer Report.deinit(&findings, gpa);
 
     var counts = std.EnumArray(Report.Class, usize).initFill(0);
-    for (findings.items) |f| counts.getPtr(f.class).* += 1;
+    for (findings.items) |f| {
+        if (!f.tagged) counts.getPtr(f.class).* += 1;
+    }
 
     if (counts.get(.dead) > 0) {
         std.debug.print("\n{d} dead declaration(s) (unreachable from any root):\n", .{counts.get(.dead)});
@@ -197,6 +199,18 @@ pub fn main() !u8 {
         had_findings = true;
     } else {
         std.debug.print("\nno dead declarations found\n", .{});
+    }
+
+    var tag_problems = try Report.tagProblems(gpa, &project, findings.items);
+    defer tag_problems.deinit(gpa);
+    if (tag_problems.items.len > 0) {
+        std.debug.print("\n{d} ZIGROOT:D1 tag problem(s) (a tag suppresses only a dead declaration on the next line):\n", .{tag_problems.items.len});
+        for (tag_problems.items) |p| {
+            const path = relativePath(project.build_graph_dir, project.file(p.file).path);
+            const what = if (p.invalid) "invalid tag (expected: // ZIGROOT:D1 ignore <reason>)" else "stale tag: nothing dead on its next line";
+            std.debug.print("  {s}:{d}: {s}\n", .{ path, p.line, what });
+        }
+        had_findings = true;
     }
 
     if (counts.get(.test_only) > 0) {
