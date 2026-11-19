@@ -685,6 +685,53 @@ test "discoverZigFiles skips dot-directories and build.zig.zon path dependencies
     }
 }
 
+test "discoverZigFiles never enters a skipped directory, unreadable or not" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try writeFile(tmp.dir, "build.zig",
+        \\const std = @import("std");
+        \\pub fn build(b: *std.Build) void {
+        \\    const exe = b.addExecutable(.{
+        \\        .name = "app",
+        \\        .root_module = b.createModule(.{ .root_source_file = b.path("src/main.zig") }),
+        \\    });
+        \\    b.installArtifact(exe);
+        \\}
+        \\
+    );
+    try writeFile(tmp.dir, "src/main.zig", "pub fn main() void {}\n");
+
+    // What a live `.zig-cache` looks like to a walker that descends into
+    // it: a subtree it may not even open. Before the explicit-stack walk
+    // this failed the whole discovery with AccessDenied.
+    try writeFile(tmp.dir, ".zig-cache/tmp/locked/scratch.zig", "pub const x = 1;\n");
+    try std.posix.fchmodat(tmp.dir.fd, ".zig-cache/tmp/locked", 0o000, 0);
+    defer std.posix.fchmodat(tmp.dir.fd, ".zig-cache/tmp/locked", 0o700, 0) catch {};
+
+    const build_path = try tmp.dir.realpathAlloc(t.allocator, "build.zig");
+    defer t.allocator.free(build_path);
+    const dir_path = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(dir_path);
+
+    var project: Project = .init(t.allocator);
+    defer project.deinit();
+    try project.loadBuildGraph(build_path);
+
+    var discovered = try project.discoverZigFiles(dir_path);
+    defer {
+        for (discovered.items) |p| t.allocator.free(p);
+        discovered.deinit(t.allocator);
+    }
+
+    try t.expectEqual(@as(usize, 2), discovered.items.len);
+
+    // A directory the caller asks for by name still has to exist.
+    const missing = try std.fs.path.join(t.allocator, &.{ dir_path, "nope" });
+    defer t.allocator.free(missing);
+    try t.expectError(error.FileNotFound, project.discoverZigFiles(missing));
+}
+
 test "module imports are classified external (std, zon dependencies, b.dependency addImports) or unknown" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

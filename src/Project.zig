@@ -802,6 +802,16 @@ fn canonicalize(self: *Project, path: []const u8) ![]u8 {
 /// `zig-out`, `vendor`, and every `build.zig.zon` path dependency
 /// (`excluded_dirs`) — all of those are somebody else's files.
 ///
+/// A skipped directory is never *entered*, which is correctness and not
+/// just speed: `std.fs.Dir.Walker` descends into every directory it sees
+/// and only lets the caller filter the entries that come back, so walking
+/// a live `.zig-cache` raced the compiler creating and deleting its
+/// `tmp/<random>` trees — one `openDir` landing on a directory that had
+/// just vanished (or that a build left unreadable) failed the whole run,
+/// intermittently and over a path nobody asked about. Directories go on an
+/// explicit stack instead, and one that disappears or refuses to open
+/// between listing and entering is skipped rather than fatal.
+///
 /// Caller owns the returned list and each path in it.
 pub fn discoverZigFiles(self: *Project, dir: []const u8) !std.ArrayListUnmanaged([]u8) {
     var out: std.ArrayListUnmanaged([]u8) = .empty;
@@ -810,36 +820,68 @@ pub fn discoverZigFiles(self: *Project, dir: []const u8) !std.ArrayListUnmanaged
         out.deinit(self.gpa);
     }
 
-    var root_dir = try std.fs.cwd().openDir(dir, .{ .iterate = true });
-    defer root_dir.close();
+    var pending: std.ArrayListUnmanaged([]u8) = .empty;
+    defer {
+        for (pending.items) |p| self.gpa.free(p);
+        pending.deinit(self.gpa);
+    }
+    try pending.append(self.gpa, try self.gpa.dupe(u8, dir));
 
-    var walker = try root_dir.walk(self.gpa);
-    defer walker.deinit();
+    while (pending.pop()) |current| {
+        defer self.gpa.free(current);
 
-    const skip_dirs = [_][]const u8{ "zig-cache", "zig-out", "vendor" };
-
-    walk: while (try walker.next()) |entry| {
-        var it = std.mem.tokenizeScalar(u8, entry.path, std.fs.path.sep);
-        while (it.next()) |component| {
-            if (component.len > 1 and component[0] == '.') continue :walk;
-            for (skip_dirs) |skip| {
-                if (std.mem.eql(u8, component, skip)) continue :walk;
-            }
-        }
-
-        if (entry.kind != .file) continue;
-        if (!std.mem.endsWith(u8, entry.basename, ".zig")) continue;
-
-        const full = try std.fs.path.join(self.gpa, &.{ dir, entry.path });
-        defer self.gpa.free(full);
-        const canonical = try self.canonicalize(full);
-        errdefer self.gpa.free(canonical);
-        if (self.isExcluded(canonical)) {
-            self.gpa.free(canonical);
+        var current_dir = std.fs.cwd().openDir(current, .{ .iterate = true }) catch |err| {
+            // The directory the caller named has to exist; anything found
+            // below it may be gone again by the time we get there.
+            if (std.mem.eql(u8, current, dir)) return err;
             continue;
+        };
+        defer current_dir.close();
+
+        var it = current_dir.iterate();
+        while (it.next() catch continue) |entry| {
+            if (entry.kind == .directory) {
+                if (isSkippedDir(entry.name)) continue;
+                const child = try std.fs.path.join(self.gpa, &.{ current, entry.name });
+                errdefer self.gpa.free(child);
+                const canonical_child = self.canonicalize(child) catch {
+                    self.gpa.free(child);
+                    continue;
+                };
+                defer self.gpa.free(canonical_child);
+                if (self.isExcluded(canonical_child)) {
+                    self.gpa.free(child);
+                    continue;
+                }
+                try pending.append(self.gpa, child);
+                continue;
+            }
+
+            if (entry.kind != .file) continue;
+            if (!std.mem.endsWith(u8, entry.name, ".zig")) continue;
+
+            const full = try std.fs.path.join(self.gpa, &.{ current, entry.name });
+            defer self.gpa.free(full);
+            const canonical = self.canonicalize(full) catch continue;
+            errdefer self.gpa.free(canonical);
+            if (self.isExcluded(canonical)) {
+                self.gpa.free(canonical);
+                continue;
+            }
+            try out.append(self.gpa, canonical);
         }
-        try out.append(self.gpa, canonical);
     }
 
     return out;
+}
+
+/// Directory names `discoverZigFiles` never enters: dot-directories
+/// (`.git`, `.zig-cache`, ...) plus the build outputs and vendored trees
+/// that hold somebody else's sources.
+fn isSkippedDir(name: []const u8) bool {
+    if (name.len > 1 and name[0] == '.') return true;
+    for ([_][]const u8{ "zig-cache", "zig-out", "vendor" }) |skip| {
+        if (std.mem.eql(u8, name, skip)) return true;
+    }
+    return false;
 }
