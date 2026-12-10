@@ -96,8 +96,9 @@ Cross-file resolution lives in two places: `SymbolGraph` (same file) and `Resolv
 **Instance methods (declared types only)**
 - Explicit annotations, typed struct-literal initializers, `self`-style parameters.
 - Decl literals: `var p: Project = .init(gpa);`, `return .empty;`.
-- Call return types, `.?` unwraps, `if`/`for`/`while` captures, `&x.arr[i]`, indexed reads, sliced `for`
-  sources, `if` expressions whose branches agree.
+- Call return types, `.?` unwraps, `if`/`for`/`while` captures, `&x.arr[i]`, indexed reads, `for` sources
+  that are sliced, addressed, dereferenced or parenthesized (`for (&self.slots) |*s|`,
+  `for (self.ptr.*) |x|`), `if` expressions whose branches agree.
 - Function-pointer fields, called through their annotated return type.
 - std containers by accessor name (`items`, `fetchRemove`, `valueIterator`, ...): the payload type is the
   instantiation's last resolvable type argument.

@@ -411,6 +411,12 @@ fn forElementInputBase(semantic: *const Semantic, sym_id: Semantic.Symbol.Id) ?C
             .slice, .slice_open, .slice_sentinel => {
                 base_node = (ast.fullSlice(base_node) orelse return null).ast.sliced;
             },
+            // `for (&self.slots) |*slot|`, `for (self.ptr.*) |x|`,
+            // `for ((xs)) |x|`: taking the address, dereferencing a
+            // pointer-to-array and parenthesizing never change the element
+            // type the declared type unwraps to.
+            .address_of, .deref => base_node = ast.nodeData(base_node).node,
+            .grouped_expression => base_node = ast.nodeData(base_node).node_and_token[0],
             .field_access => base_node = ast.nodeData(base_node).node_and_token[0],
             else => break,
         }

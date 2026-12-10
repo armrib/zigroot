@@ -2101,6 +2101,175 @@ test "a for loop over a sliced field resolves its element type" {
     try t.expectEqualStrings("unusedOne", project.symbol(dead.items[0].id).name);
 }
 
+test "a for loop over an addressed array field resolves its element type" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try writeFile(tmp.dir, "main.zig",
+        \\const Throttle = struct {
+        \\    slots: [4]Slot = @splat(Slot{}),
+        \\
+        \\    const Slot = struct {
+        \\        len: u8 = 0,
+        \\        fn keySlice(self: *const Slot) u8 {
+        \\            return self.len;
+        \\        }
+        \\        fn unusedOne(self: *const Slot) u8 {
+        \\            return self.len;
+        \\        }
+        \\    };
+        \\
+        \\    fn find(self: *Throttle) u8 {
+        \\        var n: u8 = 0;
+        \\        for (&self.slots) |*slot| n +%= slot.keySlice();
+        \\        return n;
+        \\    }
+        \\};
+        \\
+        \\pub fn main() void {
+        \\    var t: Throttle = .{};
+        \\    _ = t.find();
+        \\}
+        \\
+    );
+
+    const root_path = try tmp.dir.realpathAlloc(t.allocator, "main.zig");
+    defer t.allocator.free(root_path);
+
+    var project: Project = .init(t.allocator);
+    defer project.deinit();
+    _ = try project.addRoot(root_path);
+
+    var roots = try Roots.build(t.allocator, &project, .analyze);
+    defer roots.deinit(t.allocator);
+    var cross_file = try Resolver.build(t.allocator, &project);
+    defer cross_file.deinit(t.allocator);
+    var reachability = try Reachability.build(t.allocator, &project, &roots, &cross_file);
+    defer reachability.deinit(t.allocator);
+
+    var dead = try reachability.deadSymbols(t.allocator, &project);
+    defer dead.deinit(t.allocator);
+
+    try t.expectEqual(@as(usize, 1), dead.items.len);
+    try t.expectEqualStrings("unusedOne", project.symbol(dead.items[0].id).name);
+}
+
+test "a for loop over a dereferenced or parenthesized array field resolves its element type" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try writeFile(tmp.dir, "main.zig",
+        \\const Item = struct {
+        \\    v: u8 = 0,
+        \\    fn viaDeref(self: *const Item) u8 {
+        \\        return self.v;
+        \\    }
+        \\    fn viaParens(self: *const Item) u8 {
+        \\        return self.v;
+        \\    }
+        \\    fn unusedOne(self: *const Item) u8 {
+        \\        return self.v;
+        \\    }
+        \\};
+        \\
+        \\const Holder = struct {
+        \\    arr: [4]Item = @splat(Item{}),
+        \\    ptr: *[4]Item,
+        \\
+        \\    fn run(self: *Holder) u8 {
+        \\        var n: u8 = 0;
+        \\        for (self.ptr.*) |it| n +%= it.viaDeref();
+        \\        for ((self.arr)) |it| n +%= it.viaParens();
+        \\        return n;
+        \\    }
+        \\};
+        \\
+        \\pub fn main() void {
+        \\    var backing: [4]Item = @splat(Item{});
+        \\    var h = Holder{ .ptr = &backing };
+        \\    _ = h.run();
+        \\}
+        \\
+    );
+
+    const root_path = try tmp.dir.realpathAlloc(t.allocator, "main.zig");
+    defer t.allocator.free(root_path);
+
+    var project: Project = .init(t.allocator);
+    defer project.deinit();
+    _ = try project.addRoot(root_path);
+
+    var roots = try Roots.build(t.allocator, &project, .analyze);
+    defer roots.deinit(t.allocator);
+    var cross_file = try Resolver.build(t.allocator, &project);
+    defer cross_file.deinit(t.allocator);
+    var reachability = try Reachability.build(t.allocator, &project, &roots, &cross_file);
+    defer reachability.deinit(t.allocator);
+
+    var dead = try reachability.deadSymbols(t.allocator, &project);
+    defer dead.deinit(t.allocator);
+
+    try t.expectEqual(@as(usize, 1), dead.items.len);
+    try t.expectEqualStrings("unusedOne", project.symbol(dead.items[0].id).name);
+}
+
+test "a for loop over an addressed cross-file array field resolves its element type" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try writeFile(tmp.dir, "main.zig",
+        \\const snap_mod = @import("snap.zig");
+        \\
+        \\pub fn report(snap: *snap_mod.Snapshot) void {
+        \\    for (&snap.disks) |*d| {
+        \\        _ = d.slice();
+        \\    }
+        \\}
+        \\
+        \\pub fn main() void {
+        \\    var snap: snap_mod.Snapshot = .{};
+        \\    report(&snap);
+        \\}
+        \\
+    );
+    try writeFile(tmp.dir, "snap.zig",
+        \\pub const Disk = struct {
+        \\    len: usize = 0,
+        \\    pub fn slice(self: *const Disk) usize {
+        \\        return self.len;
+        \\    }
+        \\    pub fn unusedOne(self: *const Disk) usize {
+        \\        return self.len;
+        \\    }
+        \\};
+        \\
+        \\pub const Snapshot = struct {
+        \\    disks: [4]Disk = .{ .{}, .{}, .{}, .{} },
+        \\};
+        \\
+    );
+
+    const root_path = try tmp.dir.realpathAlloc(t.allocator, "main.zig");
+    defer t.allocator.free(root_path);
+
+    var project: Project = .init(t.allocator);
+    defer project.deinit();
+    _ = try project.addRoot(root_path);
+
+    var roots = try Roots.build(t.allocator, &project, .analyze);
+    defer roots.deinit(t.allocator);
+    var cross_file = try Resolver.build(t.allocator, &project);
+    defer cross_file.deinit(t.allocator);
+    var reachability = try Reachability.build(t.allocator, &project, &roots, &cross_file);
+    defer reachability.deinit(t.allocator);
+
+    var dead = try reachability.deadSymbols(t.allocator, &project);
+    defer dead.deinit(t.allocator);
+
+    try t.expectEqual(@as(usize, 1), dead.items.len);
+    try t.expectEqualStrings("unusedOne", project.symbol(dead.items[0].id).name);
+}
+
 test "a for loop over a std list's items resolves the element type" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
