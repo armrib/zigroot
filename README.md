@@ -125,6 +125,15 @@ SDK resolves by name) can't be inferred. State them in `.zigroot.zon` beside `bu
 - An entry naming a file or declaration that no longer exists **fails the run**, reported as stale, with the
   first segment that names nothing.
 
+`.modules` names `@import("name")` specifiers that resolve outside what `build.zig` shows (an `addOptions`
+module wired in a helper the scan can't follow). They are reported as external instead of unresolved:
+
+```zig
+.{ .modules = .{ "clock", "server_verbs_options" } }
+```
+
+A module entry nothing imports, or one the build scripts already resolve, **fails the run**, reported as stale.
+
 ## Reviewed dead declarations
 
 A standalone line directly above a dead declaration (`///` doc lines may sit between) suppresses that finding:

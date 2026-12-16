@@ -947,6 +947,51 @@ test "a library root's pub surface is API even when the same build.zig builds ex
     try t.expect(!reachability.isReachable(.{ .file = main_id, .local = unused }));
 }
 
+test "a declared module is external, and a declared module nothing imports is stale" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try writeFile(tmp.dir, "build.zig",
+        \\const std = @import("std");
+        \\pub fn build(b: *std.Build) void {
+        \\    _ = b.addExecutable(.{
+        \\        .name = "app",
+        \\        .root_module = b.createModule(.{ .root_source_file = b.path("src/main.zig") }),
+        \\    });
+        \\}
+        \\
+    );
+    try writeFile(tmp.dir, ".zigroot.zon",
+        \\.{ .modules = .{ "wired_elsewhere", "never_imported" } }
+        \\
+    );
+    try writeFile(tmp.dir, "src/main.zig",
+        \\const wired = @import("wired_elsewhere");
+        \\const unknown = @import("not_declared");
+        \\pub fn main() void { _ = wired; _ = unknown; }
+        \\
+    );
+
+    const build_zig_path = try tmp.dir.realpathAlloc(t.allocator, "build.zig");
+    defer t.allocator.free(build_zig_path);
+
+    var project: Project = .init(t.allocator);
+    defer project.deinit();
+    try project.loadBuildGraph(build_zig_path);
+
+    var external: usize = 0;
+    var unknown: usize = 0;
+    for (project.import_graph.unresolved.items) |u| switch (u.reason) {
+        .external => external += 1,
+        .unknown_module => unknown += 1,
+        else => {},
+    };
+    try t.expectEqual(@as(usize, 1), external);
+    try t.expectEqual(@as(usize, 1), unknown);
+    try t.expectEqual(@as(usize, 1), project.contract_modules_stale.items.len);
+    try t.expectEqualStrings("never_imported", project.contract_modules_stale.items[0]);
+}
+
 test "an export contract roots what it names and reports what it doesn't" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

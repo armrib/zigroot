@@ -67,6 +67,9 @@ contract_roots: std.ArrayListUnmanaged(ContractRoot) = .empty,
 /// One per `contract` entry that named a file this project never loaded, or
 /// a declaration that file doesn't declare. Borrows `contract`'s strings.
 contract_unresolved: std.ArrayListUnmanaged(ContractUnresolved) = .empty,
+/// `.modules` entries nothing imports, or that the build scripts already
+/// resolve: borrowed from `contract`.
+contract_modules_stale: std.ArrayListUnmanaged([]const u8) = .empty,
 /// Canonical paths of the `build.zig` and every file it pulls in (local
 /// `@import`s and cross-file helpers) while `loadBuildGraph` scans it.
 /// Build scripts are the build's own roots, never `@import`ed by project
@@ -99,6 +102,7 @@ pub fn deinit(self: *Project) void {
     self.zon.deinit(self.gpa);
     self.contract_roots.deinit(self.gpa);
     self.contract_unresolved.deinit(self.gpa);
+    self.contract_modules_stale.deinit(self.gpa);
     self.contract.deinit(self.gpa);
     var bf_it = self.build_files.keyIterator();
     while (bf_it.next()) |k| self.gpa.free(k.*);
@@ -128,6 +132,16 @@ pub fn isExternalModule(self: *const Project, name: []const u8) bool {
     for (builtin_modules) |m| {
         if (std.mem.eql(u8, m, name)) return true;
     }
+    if (self.isExternalByBuild(name)) return true;
+    for (self.contract.modules.items) |declared| {
+        if (std.mem.eql(u8, declared, name)) return true;
+    }
+    return false;
+}
+
+/// `isExternalModule` without the `.zigroot.zon` `.modules` list: what the
+/// build scripts alone establish.
+fn isExternalByBuild(self: *const Project, name: []const u8) bool {
     if (self.zon.isDependency(name)) return true;
     if (self.build_graph) |bg| {
         if (bg.isExternal(name)) return true;
@@ -224,6 +238,7 @@ pub fn loadBuildGraph(self: *Project, build_zig_path: []const u8) !void {
     // Last: an entry naming a test-only file resolves against the same file
     // set the report speaks about.
     try self.resolveContract();
+    try self.resolveContractModules();
 }
 
 /// A declaration (or whole file) an `.zigroot.zon` entry resolved to.
@@ -288,6 +303,18 @@ fn resolveContract(self: *Project) !void {
     }
     std.debug.assert(self.contract_roots.items.len + self.contract_unresolved.items.len ==
         self.contract.entries.items.len);
+}
+
+/// A `.modules` entry is stale unless some import needed it: the build
+/// scripts don't already make the name external, and an `@import` of it was
+/// seen.
+fn resolveContractModules(self: *Project) !void {
+    for (self.contract.modules.items) |name| {
+        const used = !self.isExternalByBuild(name) and for (self.import_graph.unresolved.items) |u| {
+            if (u.reason == .external and std.mem.eql(u8, u.specifier, name)) break true;
+        } else false;
+        if (!used) try self.contract_modules_stale.append(self.gpa, name);
+    }
 }
 
 /// Records every file reachable from a library root, so `Roots` can treat

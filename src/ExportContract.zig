@@ -21,7 +21,16 @@
 //! }
 //! ```
 //!
-//! An entry naming a file or symbol that doesn't exist is an error, not a
+//! `.modules` names `@import("name")` specifiers that resolve outside this
+//! analysis (an `addOptions` module wired in a build helper the syntactic
+//! `build.zig` scan can't follow). They count as external instead of unresolved:
+//!
+//! ```zig
+//! .{ .modules = .{ "clock", "server_verbs_options" } }
+//! ```
+//!
+//! An entry naming a file or symbol that doesn't exist, or a module nothing
+//! needs it for, is an error, not a
 //! silent no-op: a contract nobody checks rots into exactly the baseline
 //! this tool refuses to keep.
 
@@ -46,12 +55,18 @@ pub const Entry = struct {
 };
 
 entries: std.ArrayListUnmanaged(Entry) = .empty,
+/// Module names `@import("name")` resolves outside this analysis (a
+/// `b.addOptions` module wired in a build helper, a module another build
+/// graph supplies). Each is an owned allocation.
+modules: std.ArrayListUnmanaged([]const u8) = .empty,
 
 pub const empty: ExportContract = .{};
 
 pub fn deinit(self: *ExportContract, gpa: Allocator) void {
     for (self.entries.items) |entry| gpa.free(entry.spec);
     self.entries.deinit(gpa);
+    for (self.modules.items) |name| gpa.free(name);
+    self.modules.deinit(gpa);
     self.* = undefined;
 }
 
@@ -76,7 +91,8 @@ pub fn parse(gpa: Allocator, source: [:0]const u8) Allocator.Error!ExportContrac
 
     for (root_init.ast.fields) |field_value| {
         const field_name = fieldName(&tree, field_value) orelse continue;
-        if (!std.mem.eql(u8, field_name, "exports")) continue;
+        const is_exports = std.mem.eql(u8, field_name, "exports");
+        if (!is_exports and !std.mem.eql(u8, field_name, "modules")) continue;
 
         var list_buf: [2]Ast.Node.Index = undefined;
         const list = tree.fullArrayInit(&list_buf, field_value) orelse continue;
@@ -88,7 +104,11 @@ pub fn parse(gpa: Allocator, source: [:0]const u8) Allocator.Error!ExportContrac
                 else => continue,
             };
             errdefer gpa.free(spec);
-            try result.entries.append(gpa, split(spec));
+            if (is_exports) {
+                try result.entries.append(gpa, split(spec));
+            } else {
+                try result.modules.append(gpa, spec);
+            }
         }
     }
 

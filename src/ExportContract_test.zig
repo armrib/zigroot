@@ -25,6 +25,22 @@ test "an export contract reads whole-file and single-symbol entries" {
     try t.expectEqualStrings("typeByName", contract.entries.items[1].symbol.?);
 }
 
+test "an export contract reads the declared external modules" {
+    var contract = try ExportContract.parse(t.allocator,
+        \\.{
+        \\    .exports = .{ "a.zig" },
+        \\    .modules = .{ "clock", "x_options" },
+        \\}
+        \\
+    );
+    defer contract.deinit(t.allocator);
+
+    try t.expectEqual(@as(usize, 1), contract.entries.items.len);
+    try t.expectEqual(@as(usize, 2), contract.modules.items.len);
+    try t.expectEqualStrings("clock", contract.modules.items[0]);
+    try t.expectEqualStrings("x_options", contract.modules.items[1]);
+}
+
 test "a missing or unparseable contract yields no entries rather than an error" {
     var empty = try ExportContract.parse(t.allocator, ".{ .exports = .{} }");
     defer empty.deinit(t.allocator);

@@ -121,6 +121,14 @@ pub fn main() !u8 {
         had_findings = true;
     }
 
+    if (project.contract_modules_stale.items.len > 0) {
+        std.debug.print("\n{d} stale module entr(ies) in '.zigroot.zon' (nothing imports them, or build.zig already resolves them):\n", .{
+            project.contract_modules_stale.items.len,
+        });
+        for (project.contract_modules_stale.items) |name| std.debug.print("  {s}\n", .{name});
+        had_findings = true;
+    }
+
     var discovered = project.discoverZigFiles(".") catch |err| {
         std.debug.print("error: failed to scan '.': {s}\n", .{@errorName(err)});
         return 2;
