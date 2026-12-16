@@ -1,7 +1,8 @@
 //! `// ZIGROOT:D1 ignore <reason>`: a reviewed dead declaration. The tag is a
 //! standalone line directly above the declaration; `///` doc lines may sit
-//! between them. Only dead findings take a tag. A tag whose target is no dead
-//! declaration is stale, and a `// ZIGROOT:` line that does not parse is
+//! between them. Dead and possibly dead findings take a tag; a possibly dead
+//! one is a declaration the reviewer knows is reached through an edge the scan
+//! cannot pin down. A tag whose target is neither is stale, and a `// ZIGROOT:` line that does not parse is
 //! invalid. Pure text: the project-level check lives in `Report.tagProblems`.
 
 const std = @import("std");

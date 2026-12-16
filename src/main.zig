@@ -211,10 +211,10 @@ pub fn main() !u8 {
     var tag_problems = try Report.tagProblems(gpa, &project, findings.items);
     defer tag_problems.deinit(gpa);
     if (tag_problems.items.len > 0) {
-        std.debug.print("\n{d} ZIGROOT:D1 tag problem(s) (a tag suppresses only a dead declaration on the next line):\n", .{tag_problems.items.len});
+        std.debug.print("\n{d} ZIGROOT:D1 tag problem(s) (a tag suppresses only a dead or possibly dead declaration on the next line):\n", .{tag_problems.items.len});
         for (tag_problems.items) |p| {
             const path = relativePath(project.build_graph_dir, project.file(p.file).path);
-            const what = if (p.invalid) "invalid tag (expected: // ZIGROOT:D1 ignore <reason>)" else "stale tag: nothing dead on its next line";
+            const what = if (p.invalid) "invalid tag (expected: // ZIGROOT:D1 ignore <reason>)" else "stale tag: nothing dead or possibly dead on its next line";
             std.debug.print("  {s}:{d}: {s}\n", .{ path, p.line, what });
         }
         had_findings = true;

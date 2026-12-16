@@ -45,7 +45,7 @@ pub const Finding = struct {
     /// Every member of the dead cycle this finding stands for, `id`
     /// included; empty for a plain declaration. Borrows `Scc`.
     cycle: []const SymbolId,
-    /// A dead declaration carrying a `// ZIGROOT:D1 ignore` tag: reviewed,
+    /// A dead or possibly dead declaration carrying a `// ZIGROOT:D1 ignore` tag: reviewed,
     /// so it is not printed or counted. See `IgnoreTags`.
     tagged: bool = false,
 
@@ -122,7 +122,7 @@ pub fn collect(
         errdefer gpa.free(rel);
         const loc = locate(project, d.id);
         const class = classify(d, test_reachable);
-        const tagged = class == .dead and IgnoreTags.attachedTo(project.file(d.id.file).source, loc.line) == .tagged;
+        const tagged = class != .test_only and IgnoreTags.attachedTo(project.file(d.id.file).source, loc.line) == .tagged;
         try findings.append(gpa, .{
             .id = d.id,
             .path = rel,
@@ -194,10 +194,10 @@ pub fn printGrouped(project: *const Project, findings: []const Finding, want: Cl
 }
 
 /// A ZIGROOT tag that suppresses nothing: `invalid` when it does not parse,
-/// otherwise its target is no dead declaration (stale).
+/// otherwise its target is neither dead nor possibly dead (stale).
 pub const TagProblem = struct { file: FileId, line: u32, invalid: bool };
 
-/// Every tag in the project that does not suppress a dead finding. Each
+/// Every tag in the project that does not suppress a dead or possibly dead finding. Each
 /// loaded file is scanned, test-only files included, since a tag there is
 /// as inert as one anywhere else. `findings` are the full list from `collect`.
 pub fn tagProblems(gpa: Allocator, project: *const Project, findings: []const Finding) !std.ArrayListUnmanaged(TagProblem) {
@@ -211,7 +211,7 @@ pub fn tagProblems(gpa: Allocator, project: *const Project, findings: []const Fi
         for (tags) |tag| {
             if (!tag.valid) {
                 try problems.append(gpa, .{ .file = id, .line = tag.line, .invalid = true });
-            } else if (!hasDeadAt(findings, id, tag.target)) {
+            } else if (!hasFindingAt(findings, id, tag.target)) {
                 try problems.append(gpa, .{ .file = id, .line = tag.line, .invalid = false });
             }
         }
@@ -219,9 +219,9 @@ pub fn tagProblems(gpa: Allocator, project: *const Project, findings: []const Fi
     return problems;
 }
 
-fn hasDeadAt(findings: []const Finding, file: FileId, line: u32) bool {
+fn hasFindingAt(findings: []const Finding, file: FileId, line: u32) bool {
     for (findings) |f| {
-        if (f.class == .dead and f.id.file == file and f.line == line) return true;
+        if (f.class != .test_only and f.id.file == file and f.line == line) return true;
     }
     return false;
 }

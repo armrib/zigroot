@@ -16,7 +16,7 @@ Deliberate semantics:
   parent.
 - Over-approximate rather than risk a false positive: an edge that can't be pinned
   down is `possible`, never silently dropped or promoted to `dead`.
-- A dead finding is suppressed only by a reviewed `// ZIGROOT:D1 ignore <reason>`
+- A dead or possibly dead finding is suppressed only by a reviewed `// ZIGROOT:D1 ignore <reason>`
   tag, or by publishing it in `.zigroot.zon`. Never keep code alive with a
   `comptime { _ = x; }` written to quiet the tool.
 

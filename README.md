@@ -136,14 +136,15 @@ A module entry nothing imports, or one the build scripts already resolve, **fail
 
 ## Reviewed dead declarations
 
-A standalone line directly above a dead declaration (`///` doc lines may sit between) suppresses that finding:
+A standalone line directly above a dead or possibly dead declaration (`///` doc lines may sit between)
+suppresses that finding. Use it on a possibly dead one when you know the edge the scan can't pin down is real:
 
 ```zig
 // ZIGROOT:D1 ignore kept for the C ABI shim
 fn legacyEntry() void {}
 ```
 
-Only dead findings take a tag. A tag on a live or test-only declaration, or one that doesn't parse, is
+Only dead and possibly dead findings take a tag. A tag on a live or test-only declaration, or one that doesn't parse, is
 reported as a tag problem and fails the run. Orphan files and parse errors can't be tagged.
 
 ## Limits

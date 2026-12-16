@@ -276,6 +276,68 @@ test "a type handed to an unanalyzed module is reached, at possible confidence" 
     try t.expectEqual(Report.Class.dead, classOf(findings.items, "reachedByNothing").?);
 }
 
+test "a type handed to an unanalyzed module is reviewed by a tag, and a tag on a live declaration is stale" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try writeFile(tmp.dir, "main.zig",
+        \\const std = @import("std");
+        \\
+        \\const KeyContext = struct {
+        \\    // ZIGROOT:D1 ignore std.HashMap calls it through the context type
+        \\    pub fn hash(self: KeyContext, key: u32) u64 {
+        \\        _ = self;
+        \\        return key;
+        \\    }
+        \\};
+        \\
+        \\pub fn main() void {
+        \\    _ = std.HashMap(u32, u32, KeyContext, 80);
+        \\    live();
+        \\}
+        \\
+        \\fn reachedByNothing() void {}
+        \\// ZIGROOT:D1 ignore stale: main is live
+        \\pub fn live() void {}
+        \\
+    );
+
+    const root_path = try tmp.dir.realpathAlloc(t.allocator, "main.zig");
+    defer t.allocator.free(root_path);
+
+    var project: Project = .init(t.allocator);
+    defer project.deinit();
+    _ = try project.addRoot(root_path);
+
+    var roots = try Roots.build(t.allocator, &project, .analyze);
+    defer roots.deinit(t.allocator);
+    var cross_file = try Resolver.build(t.allocator, &project);
+    defer cross_file.deinit(t.allocator);
+    var reachability = try Reachability.build(t.allocator, &project, &roots, &cross_file);
+    defer reachability.deinit(t.allocator);
+    var dead = try reachability.deadSymbols(t.allocator, &project);
+    defer dead.deinit(t.allocator);
+    var scc = try Scc.build(t.allocator, &project, &cross_file);
+    defer scc.deinit(t.allocator);
+
+    var test_roots = try Roots.buildTestBlockRoots(t.allocator, &project);
+    defer test_roots.deinit(t.allocator);
+    try test_roots.roots.appendSlice(t.allocator, roots.roots.items);
+    var test_reachable = try Reachability.build(t.allocator, &project, &test_roots, &cross_file);
+    defer test_reachable.deinit(t.allocator);
+
+    var findings = try Report.collect(t.allocator, &project, dead.items, &scc, "", &test_reachable);
+    defer Report.deinit(&findings, t.allocator);
+
+    try t.expectEqual(@as(?bool, true), taggedOf(findings.items, "hash"));
+    try t.expectEqual(@as(?bool, false), taggedOf(findings.items, "reachedByNothing"));
+
+    var problems = try Report.tagProblems(t.allocator, &project, findings.items);
+    defer problems.deinit(t.allocator);
+    try t.expectEqual(@as(usize, 1), problems.items.len);
+    try t.expect(!problems.items[0].invalid);
+}
+
 test "what a test block reaches through a call-typed variable is test_only" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
